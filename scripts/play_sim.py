@@ -24,6 +24,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--width", type=int, default=960)
     parser.add_argument("--height", type=int, default=540)
     parser.add_argument("--fov", type=float, default=100.0)
+    parser.add_argument("--fps", type=int, default=120, help="Viewer render/input FPS.")
+    parser.add_argument("--windowed", action="store_true", help="Run in a window instead of fullscreen.")
     parser.add_argument(
         "--smoke-frames",
         type=int,
@@ -37,9 +39,14 @@ def main() -> None:
     args = parse_args()
     parkour_map = load_map(args.map)
     env = ParkourEnv(parkour_map)
-    PygameViewer(env, width=args.width, height=args.height, fov_deg=args.fov).run(
-        max_frames=args.smoke_frames
-    )
+    PygameViewer(
+        env,
+        width=args.width,
+        height=args.height,
+        fov_deg=args.fov,
+        fullscreen=not args.windowed,
+        target_fps=args.fps,
+    ).run(max_frames=args.smoke_frames)
 
 
 if __name__ == "__main__":

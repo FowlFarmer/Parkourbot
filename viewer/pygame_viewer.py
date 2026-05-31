@@ -39,10 +39,14 @@ class PygameViewer:
         width: int = 960,
         height: int = 540,
         fov_deg: float = 100.0,
+        fullscreen: bool = True,
+        target_fps: int = 120,
     ):
         self.env = env
         self.base_fov_deg = fov_deg
         self.camera = Camera(width, height, fov_deg=fov_deg)
+        self.fullscreen = fullscreen
+        self.target_fps = target_fps
         self.mouse_sensitivity = 0.12
         self.clock = pygame.time.Clock()
         self.font: pygame.font.Font | None = None
@@ -50,15 +54,25 @@ class PygameViewer:
         self.skybox_texture: pygame.Surface | None = None
         self.block_base_color = BLOCK_COLORS["red_wool"]
         self.keys_down: set[int] = set()
+        self.prev_sim_pos = self.env.player.pos
+        self.curr_sim_pos = self.env.player.pos
+        self.render_pos = self.env.player.pos
+        self.sky_render_size = (320, 180)
 
     def run(self, max_frames: int | None = None) -> None:
         pygame.init()
         pygame.display.set_caption("Parkourbot Sim")
-        screen = pygame.display.set_mode((self.camera.width, self.camera.height))
+        flags = pygame.FULLSCREEN if self.fullscreen else 0
+        screen = pygame.display.set_mode((self.camera.width, self.camera.height), flags)
+        if self.fullscreen:
+            self.camera.width, self.camera.height = screen.get_size()
         pygame.event.set_grab(True)
+        if hasattr(pygame.mouse, "set_relative_mode"):
+            pygame.mouse.set_relative_mode(True)
         pygame.mouse.set_visible(False)
         mouse_center = (self.camera.width // 2, self.camera.height // 2)
         pygame.mouse.set_pos(mouse_center)
+        pygame.mouse.get_rel()
         self.font = pygame.font.SysFont("Menlo", 16)
         self.block_texture = self._load_texture(WOOL_TEXTURE)
         self.skybox_texture = self._load_texture(SKYBOX_TEXTURE)
@@ -66,8 +80,6 @@ class PygameViewer:
 
         running = True
         frames = 0
-        pending_yaw = 0.0
-        pending_pitch = 0.0
         accumulator = 0.0
         last_time = pygame.time.get_ticks() / 1000.0
 
@@ -75,6 +87,8 @@ class PygameViewer:
             now = pygame.time.get_ticks() / 1000.0
             accumulator += now - last_time
             last_time = now
+            mouse_dx = 0
+            mouse_dy = 0
 
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
@@ -85,16 +99,27 @@ class PygameViewer:
                         running = False
                     elif event.key == pygame.K_BACKSPACE:
                         self.env.reset()
+                        self.prev_sim_pos = self.env.player.pos
+                        self.curr_sim_pos = self.env.player.pos
+                        self.render_pos = self.env.player.pos
                 elif event.type == pygame.KEYUP:
                     self.keys_down.discard(event.key)
+                elif event.type == pygame.MOUSEMOTION:
+                    mouse_dx += event.rel[0]
+                    mouse_dy += event.rel[1]
 
             mouse_x, mouse_y = pygame.mouse.get_pos()
-            dx = mouse_x - mouse_center[0]
-            dy = mouse_y - mouse_center[1]
-            if dx or dy:
+            center_dx = mouse_x - mouse_center[0]
+            center_dy = mouse_y - mouse_center[1]
+            if center_dx or center_dy:
                 pygame.mouse.set_pos(mouse_center)
-            pending_yaw -= dx * self.mouse_sensitivity
-            pending_pitch += dy * self.mouse_sensitivity
+            if not mouse_dx and not mouse_dy:
+                mouse_dx = center_dx
+                mouse_dy = center_dy
+            self.env.apply_look_delta(
+                yaw_delta=-mouse_dx * self.mouse_sensitivity,
+                pitch_delta=mouse_dy * self.mouse_sensitivity,
+            )
 
             while accumulator >= 1.0 / 20.0:
                 keys = pygame.key.get_pressed()
@@ -114,21 +139,21 @@ class PygameViewer:
                     jump=self._key_down(keys, pygame.K_SPACE),
                     sprint=sprinting and not sneaking,
                     sneak=sneaking,
-                    yaw_delta=pending_yaw,
-                    pitch_delta=pending_pitch,
                 )
                 self._update_dynamic_fov(action)
-                pending_yaw = 0.0
-                pending_pitch = 0.0
+                self.prev_sim_pos = self.env.player.pos
                 self.env.step(action)
+                self.curr_sim_pos = self.env.player.pos
                 accumulator -= 1.0 / 20.0
 
+            alpha = max(0.0, min(1.0, accumulator / (1.0 / 20.0)))
+            self.render_pos = self._lerp3(self.prev_sim_pos, self.curr_sim_pos, alpha)
             self.draw(screen)
             pygame.display.flip()
             frames += 1
             if max_frames is not None and frames >= max_frames:
                 running = False
-            self.clock.tick(60)
+            self.clock.tick(self.target_fps)
 
         pygame.quit()
 
@@ -266,7 +291,7 @@ class PygameViewer:
         )
 
     def _project_point(self, point: tuple[float, float, float]) -> tuple[int, int, float] | None:
-        px, py, pz = self.env.player.eye
+        px, py, pz = self._render_eye()
         x = point[0] - px
         y = point[1] - py
         z = point[2] - pz
@@ -299,14 +324,48 @@ class PygameViewer:
             screen.fill(SKY)
             return
 
-        sky = pygame.transform.smoothscale(
-            self.skybox_texture,
-            (self.camera.width, self.camera.height),
-        )
+        tex_w, tex_h = self.skybox_texture.get_size()
+        sky_w = min(self.sky_render_size[0], self.camera.width)
+        sky_h = min(self.sky_render_size[1], self.camera.height)
+        sky_view = pygame.Surface((sky_w, sky_h))
+
+        yaw = math.radians(self.env.player.yaw)
+        pitch = math.radians(self.env.player.pitch)
+        cos_y = math.cos(yaw)
+        sin_y = math.sin(yaw)
+        cos_p = math.cos(pitch)
+        sin_p = math.sin(pitch)
+        tan_half_fov = math.tan(math.radians(max(1.0, min(179.0, self.camera.fov_deg))) / 2.0)
+        aspect = self.camera.height / self.camera.width
+
+        sky_view.lock()
+        for sy in range(sky_h):
+            cam_y = -(2.0 * ((sy + 0.5) / sky_h) - 1.0) * tan_half_fov * aspect
+            for sx in range(sky_w):
+                cam_x = (2.0 * ((sx + 0.5) / sky_w) - 1.0) * tan_half_fov
+                cam_z = 1.0
+
+                world_y = cam_y * cos_p - cam_z * sin_p
+                yaw_plane_z = cam_y * sin_p + cam_z * cos_p
+                world_x = cam_x * cos_y - yaw_plane_z * sin_y
+                world_z = cam_x * sin_y + yaw_plane_z * cos_y
+                length = math.sqrt(world_x * world_x + world_y * world_y + world_z * world_z)
+                world_x /= length
+                world_y /= length
+                world_z /= length
+
+                longitude = math.atan2(-world_x, world_z)
+                latitude = math.asin(max(-1.0, min(1.0, world_y)))
+                tex_x = int(((longitude / (2.0 * math.pi)) % 1.0) * tex_w) % tex_w
+                tex_y = int((0.5 - latitude / math.pi) * (tex_h - 1))
+                sky_view.set_at((sx, sy), self.skybox_texture.get_at((tex_x, tex_y)))
+        sky_view.unlock()
+
+        sky = pygame.transform.smoothscale(sky_view, (self.camera.width, self.camera.height))
         screen.blit(sky, (0, 0))
 
     def _raycast_block(self) -> tuple[int, int, int] | None:
-        x, y, z = self.env.player.eye
+        x, y, z = self._render_eye()
         yaw = math.radians(self.env.player.yaw)
         pitch = math.radians(self.env.player.pitch)
         cos_pitch = math.cos(pitch)
@@ -333,6 +392,14 @@ class PygameViewer:
                 return block
             distance += step
         return None
+
+    def _render_eye(self) -> tuple[float, float, float]:
+        eye_offset = self.env.player.eye[1] - self.env.player.y
+        return (
+            self.render_pos[0],
+            self.render_pos[1] + eye_offset,
+            self.render_pos[2],
+        )
 
     def _draw_block_outline(self, screen: pygame.Surface, pos: tuple[int, int, int]) -> None:
         x, y, z = pos
@@ -376,7 +443,7 @@ class PygameViewer:
         lines = [
             f"{obs['map_name']}  tick={obs['tick']}",
             f"pos=({obs['pos'][0]:.2f}, {obs['pos'][1]:.2f}, {obs['pos'][2]:.2f})",
-            f"vel=({obs['vel'][0]:.2f}, {obs['vel'][1]:.2f}, {obs['vel'][2]:.2f}) ground={obs['on_ground']}",
+            f"vel=({obs['vel'][0]:.2f}, {obs['vel'][1]:.2f}, {obs['vel'][2]:.2f}) ground={obs['on_ground']} sneak={obs['sneaking']}",
             "WASD move | Space jump | R sprint | Shift/C sneak | Backspace reset | Esc quit",
         ]
         y = 8

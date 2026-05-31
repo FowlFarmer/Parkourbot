@@ -586,6 +586,54 @@ We added `pygame` as the first viewer dependency and built a local launch script
 
 We moved the initial wool texture to `assets/textures/wool.png` and wired it into the pygame viewer. The first renderer tints the wool luminance texture by block color and projects it onto faces. This keeps early visuals closer to Minecraft while still using a simple software renderer.
 
+### Decision: Treat The Skybox As A Global Background
+
+We added `assets/textures/skybox.png` as a viewer asset and initially drew it screen-fixed, which made the sky move with the player's head rather than the world. We changed the pygame viewer to sample the skybox by camera yaw and pitch, with horizontal wrapping, so the background behaves like a distant global environment. This keeps the viewer simple while making camera motion feel less artificial.
+
+We then observed that a yaw/pitch crop still behaved like a flat poster: looking up or down made the sky move at a different rate than the projected blocks. We replaced the crop with equirectangular sphere sampling. The viewer now casts a camera ray per low-resolution sky pixel, maps that ray to longitude/latitude, samples the skybox texture, and upscales the result. This is still a lightweight human-viewer approximation, but it makes the sky respond to camera rotation like a distant sphere rather than a head-locked plane.
+
+### Decision: Match First-Pass Sneak Behavior To Minecraft References
+
+We updated the playable sim so sneak uses a `0.6` block wide player AABB, a `1.5` block crouching hitbox, a `1.27` block crouching eye height, a 30% movement-speed factor, and edge prevention. The edge prevention allows the player to overhang the block while at least one footprint corner remains supported, instead of requiring the whole AABB footprint to remain above the block. These values follow Minecraft reference behavior closely enough for the first slice, while still needing later validation against traces from a specific Java Edition version.
+
+### Decision: Track Movement Constants Explicitly
+
+We moved important movement numbers into named constants in `sim/env.py`: 20 Hz tick rate, player dimensions, eye heights, normal-block slipperiness `0.6`, horizontal drag `0.91`, ground friction `0.546`, air acceleration `0.02`, input friction `0.98`, ground-acceleration normalization `0.21600002`, base movement speed `0.1`, sprint movement speed `0.13`, gravity `0.08`, vertical drag `0.98`, jump velocity `0.42`, sprint-jump boost `0.2`, walk speed `4.317 b/s`, sprint speed `5.612 b/s`, and sneak speed `1.295 b/s`. This makes it clear which numbers are meant to match Minecraft and which still require validation.
+
+Current constants:
+
+| Constant | Value | Reason |
+| --- | ---: | --- |
+| `TICK_RATE` | `20.0` | Java game logic tick rate. |
+| `DT` | `0.05` | Seconds per tick. |
+| `PLAYER_WIDTH` | `0.6` | Java player AABB width/depth. |
+| `PLAYER_HEIGHT` | `1.8` | Standing player AABB height. |
+| `SNEAK_HEIGHT` | `1.5` | Current Java sneaking player AABB height. |
+| `EYE_HEIGHT` | `1.62` | Standing camera/eye height. |
+| `SNEAK_EYE_HEIGHT` | `1.27` | Sneaking camera/eye height. |
+| `DEFAULT_BLOCK_SLIPPERINESS` | `0.6` | Normal block slipperiness. |
+| `HORIZONTAL_DRAG` | `0.91` | Base horizontal drag. |
+| `GROUND_FRICTION` | `0.546` | Normal block ground friction, `0.6 * 0.91`. |
+| `AIR_FRICTION` | `0.91` | Horizontal drag while airborne. |
+| `AIR_ACCELERATION` | `0.02` | Horizontal air-control acceleration. |
+| `INPUT_FRICTION` | `0.98` | Vanilla movement input scaling. |
+| `FRICTION_INFLUENCE` | `0.21600002` | Java ground-acceleration normalization constant. |
+| `BASE_MOVEMENT_SPEED` | `0.1` | Player movement attribute for walking. |
+| `SPRINT_MOVEMENT_SPEED` | `0.13` | 30% sprint movement speed multiplier. |
+| `GRAVITY` | `0.08` | Per-tick gravity. |
+| `VERTICAL_DRAG` | `0.98` | Vertical velocity multiplier after gravity. |
+| `JUMP_VELOCITY` | `0.42` | Initial jump vertical velocity. |
+| `SPRINT_JUMP_BOOST` | `0.2` | Horizontal boost applied when jumping while sprinting. |
+| `WALK_SPEED_BPS` | `4.317` | Reference walking speed in blocks/second. |
+| `SPRINT_SPEED_BPS` | `5.612` | Reference sprinting speed in blocks/second. |
+| `SNEAK_SPEED_BPS` | `1.295` | Reference sneaking speed in blocks/second. |
+
+The implementation now uses the Java-style ground acceleration formula `movement_speed * (0.21600002 / slipperiness^3)`, applies `0.98` input friction to the movement input, then moves the player, then applies friction/drag. We initially used a target-speed fit, then pivoted after checking online technical references that quote `LivingEntity#getFrictionInfluencedSpeed` and the `0.21600002` formula. We then observed that motion still felt too lurchy and discovered that the implementation had documented but not applied the `0.98` input-friction factor. Adding it made the validation probe's steady-state walking, sprinting, and sneaking movement match the reference speeds. We then observed that sprint-jumping still launched too far. The issue was tick order: the sim applied full ground acceleration, then jump boost, then moved. We changed jump handling so jump velocity and sprint-jump horizontal boost are applied first, the player becomes airborne, and the same tick uses air acceleration instead of another full ground acceleration. This dropped the long-runup sprint-jump center displacement probe from about `4.59` blocks to about `3.78` blocks while preserving steady ground speeds. This better matches the intended Minecraft feel: normal sprint jumping should clear 3-empty-block gaps, while 4-empty-block gaps should require enough momentum and good edge timing. Movement is applied before drag/gravity so jump velocity is not reduced before the first airborne movement tick. We also added `SPRINT_JUMP_BOOST = 0.2`, but its exact value remains a validation target rather than a fully proven constant for our chosen Java version.
+
+### Decision: Interpolate Only The Human Viewer
+
+We kept simulator physics and future model-facing action ticks at 20 Hz, but added render-position interpolation in the pygame viewer. This makes human play feel smoother at 120 FPS without changing the authoritative simulator state or the timing that training policies should use.
+
 ### Decision: Start With CNN-GRU Instead Of A Large Vision Model
 
 We chose a small CNN plus GRU as the first architecture because early visuals are simple, memory is necessary for velocity and timing, and the baseline should be fast to train and easy to debug. Larger models can be introduced later if the simple baseline fails for architectural reasons.
@@ -612,3 +660,51 @@ When making major architecture changes, update this document with:
 - What remains uncertain.
 
 Do not erase the path. The path is the research.
+
+## References
+
+### Minecraft Java Movement Dynamics
+
+- go-mclib Java physics constants and implementation notes: https://pkg.go.dev/github.com/go-mclib/client/pkg/client/modules/physics
+  - This is the strongest practical implementation reference found so far. It explicitly lists constants traced to Minecraft Java movement source behavior, including `Gravity = 0.08`, `SprintJumpBoost = 0.2`, `JumpPower = float32(0.42)`, `PlayerSpeed = float32(0.1)`, `FlyingSpeed = float32(0.02)`, `DefaultBlockFriction = float32(0.6)`, `AirFrictionMul = float32(0.91)`, `VerticalAirFriction = float32(0.98)`, `InputFriction = float32(0.98)`, `FrictionSpeedFactor = float32(0.21600002)`, `PlayerWidth = 0.6`, `PlayerHeight = 1.8`, `PlayerSneakingHeight = 1.5`, `SneakingSpeedFactor = 0.3`, and `TicksPerSecond = 20`.
+  - Important detail: several vanilla values are Java `float` constants, so exact prediction should use Java float widening behavior instead of plain decimal doubles. For example, jump power is effectively `float64(float32(0.42))`, not an ideal mathematical `0.42`.
+  - Confidence note: the `SprintJumpBoost = 0.2` value is likely correct, but this is still a secondary implementation. We should validate it against a decompiled local copy of the exact Java Edition version we target or against a recorded vanilla motion trace.
+
+- go-mclib constants source file: https://github.com/go-mclib/client/blob/dd2adfc22304/pkg/client/modules/physics/constants.go
+  - Use this when we want source-level traceability for the constants above. It also notes that anti-cheat-grade prediction may depend on matching Java's float bit pattern, such as jump Y velocity being `0.41999998688697815` after widening from `0.42F`.
+
+- Minecraft Legacy console `LivingEntity::jumpFromGround` source mirror: https://git.minecraftlegacy.com/backups/MinecraftConsoles/src/commit/7b3f0cfdab664605e444ad5668b45d07dffcba9f/Minecraft.World/LivingEntity.cpp
+  - This source shows the sprint-jump horizontal impulse shape directly: when sprinting, horizontal velocity is adjusted by `sin(yaw) * 0.2f` and `cos(yaw) * 0.2f` during `jumpFromGround`.
+  - Caveat: this is a legacy console C++ code mirror, not the modern Java Edition source. It is useful corroboration, not the final authority for current Java parity.
+
+- Technical Beta Wiki movement page: https://pixelbrush.dev/beta-wiki/entities/movement
+  - Useful plain-language movement model reference. It documents the same core movement constants: gravity `0.08`, vertical friction `0.98`, horizontal friction `0.91`, jump velocity `0.42`, step height `0.5`, default block slipperiness `0.6`, air acceleration `0.02`, and sneak speed modifier `0.3`.
+  - Caveat: this page says it is work in progress and may not be fully accurate, so it should support but not replace vanilla-version validation.
+
+- Minecraft 1.21.4 mappings for `Entity`: https://mappings.dev/1.21.4/net/minecraft/world/entity/Entity.html
+  - Confirms the relevant vanilla method names and structure for collision/sneak movement, including `maybeBackOffFromEdge`, `adjustMovementForSneaking`, `adjustMovementForCollisions`, `getBlockJumpFactor`, and `getBlockSpeedFactor`.
+  - This matters for edge behavior: our current "at least one footprint corner supported" rule is a working approximation, but exact parity should eventually port or reproduce the logic behind `adjustMovementForSneaking` / `maybeBackOffFromEdge` for the chosen Java version.
+
+- Minecraft 1.19.1 mappings for `LivingEntity`: https://mappings.dev/1.19.1/net/minecraft/world/entity/LivingEntity.html
+  - Confirms the existence of `getFrictionInfluencedSpeed(float)` / `getMovementSpeed(float slipperiness)` and `getSpeed()`, which are the vanilla movement-speed path behind the `movement_speed * (0.21600002 / friction^3)` ground acceleration formula.
+
+- Yarn `LivingEntity` docs: https://maven.fabricmc.net/docs/yarn-1.19.4%2Bbuild.1/net/minecraft/entity/LivingEntity.html
+  - Another mapping/documentation source for movement-related fields and methods, including `sidewaysSpeed`, `forwardSpeed`, `jumping`, `getMovementSpeed(float slipperiness)`, and `getMovementSpeed()`.
+
+- Maximum normal player movement speed derivation: https://kaatenn.site/2025/01/20/%E5%85%B3%E4%BA%8E-minecraft-%E4%B8%AD%E7%8E%A9%E5%AE%B6%E5%B8%B8%E6%80%81%E6%9C%80%E5%A4%A7%E7%A7%BB%E5%8A%A8%E9%80%9F%E5%BA%A6%E7%9A%84%E6%B1%82%E8%A7%A3/
+  - Derives the normal walking speed from the vanilla formula: friction is `block_slipperiness * 0.91`, ground acceleration uses `0.21600002 / friction^3`, and the normal-block steady-state player speed comes out near `4.317` blocks/second for movement speed `0.1` and block slipperiness `0.6`.
+
+- Official Minecraft Java snapshot 24w18a attribute notes: https://feedback.minecraft.net/hc/en-us/articles/27439564545677-Minecraft-Java-Edition-Snapshot-24w18a
+  - Official Mojang note for the `player.sneaking_speed` attribute. Default value is `0.3`, matching our sneak-speed factor.
+
+- Minecraft Wiki attribute table: https://minecraft.fandom.com/wiki/Attribute
+  - Lists player `generic.movement_speed` as `0.1` and sprinting player movement speed as `0.13`.
+
+- Minecraft Wiki hitbox table: https://minecraft.fandom.com/wiki/Hitbox
+  - Lists Java player hitbox dimensions: standing height `1.8`, width `0.6`, sneaking height `1.5`, sneaking width `0.6`.
+
+- Minecraft Wiki sneaking page: https://minecraft.fandom.com/wiki/Sneaking
+  - Tracks version history and behavior of sneaking, including that sneaking prevents falling off block edges and that modern Java sneaking lowers the hitbox to `1.5` blocks.
+
+- Minecraft Wiki player page: https://minecraft.fandom.com/wiki/Player
+  - Useful corroborating history for Java player hitbox changes, including normal `1.8` block height, crouch/sneak hitbox changes, and modern `1.5` block sneaking height.

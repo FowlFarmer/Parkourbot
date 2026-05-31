@@ -78,6 +78,37 @@ Every movement feature should have a small validation test:
 
 If behavior differs from Minecraft, document whether the difference is intentional, temporary, or a bug.
 
+Current Minecraft-reference constants in `sim/env.py`:
+
+| Constant | Value |
+| --- | ---: |
+| `TICK_RATE` | `20.0` |
+| `PLAYER_WIDTH` | `0.6` |
+| `PLAYER_HEIGHT` | `1.8` |
+| `SNEAK_HEIGHT` | `1.5` |
+| `EYE_HEIGHT` | `1.62` |
+| `SNEAK_EYE_HEIGHT` | `1.27` |
+| `DEFAULT_BLOCK_SLIPPERINESS` | `0.6` |
+| `HORIZONTAL_DRAG` | `0.91` |
+| `GROUND_FRICTION` | `0.546` |
+| `AIR_FRICTION` | `0.91` |
+| `AIR_ACCELERATION` | `0.02` |
+| `INPUT_FRICTION` | `0.98` |
+| `FRICTION_INFLUENCE` | `0.21600002` |
+| `BASE_MOVEMENT_SPEED` | `0.1` |
+| `SPRINT_MOVEMENT_SPEED` | `0.13` |
+| `GRAVITY` | `0.08` |
+| `VERTICAL_DRAG` | `0.98` |
+| `JUMP_VELOCITY` | `0.42` |
+| `SPRINT_JUMP_BOOST` | `0.2` |
+| `WALK_SPEED_BPS` | `4.317` |
+| `SPRINT_SPEED_BPS` | `5.612` |
+| `SNEAK_SPEED_BPS` | `1.295` |
+
+Do not change these constants casually. If a constant changes, update `sim/README.md`, `research_paper.md`, and the validation tests or notes in the same change.
+
+Ground acceleration should use the Java-style formula `movement_speed * (0.21600002 / slipperiness^3)`, with the vanilla-style `0.98` input friction applied to movement input, followed by movement and then friction/drag. Jump handling should happen before selecting ground-vs-air acceleration for that tick, so a sprint jump does not receive both full ground acceleration and sprint-jump boost in the same movement step. Avoid replacing this with a target-speed fit unless the research notes explain the reason and validation evidence.
+
 ## Observation And Action Spaces
 
 ### Deployed Observation

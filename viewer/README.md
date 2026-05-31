@@ -11,10 +11,14 @@ Current first slice:
 - Captures mouse look and WASD/Space/Shift controls.
 - Steps the shared `sim.ParkourEnv` at 20 Hz.
 - Draws a simple first-person software-rendered block view using `assets/textures/wool.png`.
-- Uses `assets/textures/skybox.png` as the background.
+- Uses `assets/textures/skybox.png` as an equirectangular sphere-sampled global skybox background.
 - Defaults to 100 degree FOV, configurable with `--fov`.
 - Increases FOV by 10% while sprinting.
 - Uses `R` for sprint, `Shift` or `C` for sneak edge prevention, and `Backspace` for reset.
+- Runs fullscreen by default. Pass `--windowed` for a window.
+- Renders and samples mouse look at 120 FPS by default while the simulator still steps movement at 20 Hz.
+- Interpolates the human viewer pose between 20 Hz sim ticks for smoother local play.
+- Sneak uses a 1.5-block hitbox, 1.27-block eye height, 30% movement speed, and edge prevention that allows overhang while at least one footprint corner remains supported.
 - Shows a small debug HUD.
 
 Run from the repo root:

@@ -11,7 +11,25 @@ TICK_RATE = 20.0
 DT = 1.0 / TICK_RATE
 PLAYER_WIDTH = 0.6
 PLAYER_HEIGHT = 1.8
+SNEAK_HEIGHT = 1.5
 EYE_HEIGHT = 1.62
+SNEAK_EYE_HEIGHT = 1.27
+DEFAULT_BLOCK_SLIPPERINESS = 0.6
+HORIZONTAL_DRAG = 0.91
+GROUND_FRICTION = DEFAULT_BLOCK_SLIPPERINESS * HORIZONTAL_DRAG
+AIR_FRICTION = HORIZONTAL_DRAG
+AIR_ACCELERATION = 0.02
+INPUT_FRICTION = 0.98
+FRICTION_INFLUENCE = 0.21600002
+BASE_MOVEMENT_SPEED = 0.1
+SPRINT_MOVEMENT_SPEED = 0.13
+GRAVITY = 0.08
+VERTICAL_DRAG = 0.98
+JUMP_VELOCITY = 0.42
+SPRINT_JUMP_BOOST = 0.2
+WALK_SPEED_BPS = 4.317
+SPRINT_SPEED_BPS = 5.612
+SNEAK_SPEED_BPS = 1.295
 
 
 @dataclass
@@ -25,6 +43,7 @@ class PlayerState:
     yaw: float = 0.0
     pitch: float = 0.0
     on_ground: bool = False
+    sneaking: bool = False
 
     @property
     def pos(self) -> tuple[float, float, float]:
@@ -36,7 +55,12 @@ class PlayerState:
 
     @property
     def eye(self) -> tuple[float, float, float]:
-        return (self.x, self.y + EYE_HEIGHT, self.z)
+        eye_height = SNEAK_EYE_HEIGHT if self.sneaking else EYE_HEIGHT
+        return (self.x, self.y + eye_height, self.z)
+
+    @property
+    def height(self) -> float:
+        return SNEAK_HEIGHT if self.sneaking else PLAYER_HEIGHT
 
 
 class ParkourEnv:
@@ -59,9 +83,11 @@ class ParkourEnv:
 
     def step(self, action: Action) -> tuple[dict, float, bool, bool, dict]:
         self.tick += 1
+        self.player.sneaking = action.sneak
         self._apply_look(action)
         self._apply_movement(action)
         self._move_and_collide(prevent_edge=action.sneak)
+        self._apply_post_move_drag()
 
         terminated = self._in_goal() or self.player.y < -16.0
         truncated = self.tick >= self.max_ticks
@@ -80,13 +106,19 @@ class ParkourEnv:
             "yaw": self.player.yaw,
             "pitch": self.player.pitch,
             "on_ground": self.player.on_ground,
+            "sneaking": self.player.sneaking,
             "tick": self.tick,
             "map_name": self.map.name,
         }
 
+    def apply_look_delta(self, yaw_delta: float, pitch_delta: float) -> None:
+        self._apply_look(Action(yaw_delta=yaw_delta, pitch_delta=pitch_delta))
+
     def _spawn_player(self) -> PlayerState:
         x, y, z = self.map.spawn.pos
-        return PlayerState(x=x, y=y, z=z, yaw=self.map.spawn.yaw, pitch=self.map.spawn.pitch)
+        player = PlayerState(x=x, y=y, z=z, yaw=self.map.spawn.yaw, pitch=self.map.spawn.pitch)
+        player.on_ground = self._has_support(player)
+        return player
 
     def _apply_look(self, action: Action) -> None:
         self.player.yaw = (self.player.yaw + action.yaw_delta) % 360.0
@@ -105,29 +137,30 @@ class ParkourEnv:
         right_dir = (math.cos(yaw), math.sin(yaw))
         wish_x = forward_dir[0] * forward + right_dir[0] * strafe
         wish_z = forward_dir[1] * forward + right_dir[1] * strafe
-
+        wish_x *= INPUT_FRICTION
+        wish_z *= INPUT_FRICTION
         if action.sneak:
-            wish_x *= 0.30
-            wish_z *= 0.30
+            wish_x *= 0.3
+            wish_z *= 0.3
 
-        if self.player.on_ground:
-            friction = 0.60
-            accel = 0.115 if action.sprint else 0.085
-        else:
-            friction = 0.91
-            accel = 0.024 if action.sprint else 0.020
-
-        self.player.vx *= friction
-        self.player.vz *= friction
-        self.player.vx += wish_x * accel
-        self.player.vz += wish_z * accel
-
-        if action.jump and self.player.on_ground:
-            self.player.vy = 0.42
+        jumped_this_tick = action.jump and self.player.on_ground
+        if jumped_this_tick:
+            self.player.vy = JUMP_VELOCITY
+            if action.sprint and not action.sneak:
+                self.player.vx += forward_dir[0] * SPRINT_JUMP_BOOST
+                self.player.vz += forward_dir[1] * SPRINT_JUMP_BOOST
             self.player.on_ground = False
 
-        self.player.vy -= 0.08
-        self.player.vy *= 0.98
+        if self.player.on_ground:
+            movement_speed = SPRINT_MOVEMENT_SPEED if action.sprint and not action.sneak else BASE_MOVEMENT_SPEED
+            accel = movement_speed * (
+                FRICTION_INFLUENCE / (DEFAULT_BLOCK_SLIPPERINESS ** 3)
+            )
+        else:
+            accel = AIR_ACCELERATION
+
+        self.player.vx += wish_x * accel
+        self.player.vz += wish_z * accel
 
     def _move_and_collide(self, prevent_edge: bool = False) -> None:
         was_on_ground = self.player.on_ground
@@ -137,21 +170,22 @@ class ParkourEnv:
         self._move_axis("y", self.player.vy)
         self._move_axis("z", self.player.vz, prevent_edge=self._prevent_edge_this_tick)
 
+    def _apply_post_move_drag(self) -> None:
+        friction = GROUND_FRICTION if self.player.on_ground else AIR_FRICTION
+        self.player.vx *= friction
+        self.player.vz *= friction
+        self.player.vy -= GRAVITY
+        self.player.vy *= VERTICAL_DRAG
+
     def _move_axis(self, axis: str, delta: float, prevent_edge: bool = False) -> None:
         if delta == 0.0:
             return
 
         old_value = getattr(self.player, axis)
         setattr(self.player, axis, getattr(self.player, axis) + delta)
-        if prevent_edge and axis in {"x", "z"} and self._would_sneak_off_edge():
-            setattr(self.player, axis, old_value)
-            if axis == "x":
-                self.player.vx = 0.0
-            else:
-                self.player.vz = 0.0
-            return
+        blocked_by_edge = prevent_edge and axis in {"x", "z"} and self._would_sneak_off_edge()
 
-        if not self._intersects_blocks():
+        if not blocked_by_edge and not self._intersects_blocks():
             return
 
         setattr(self.player, axis, old_value)
@@ -183,7 +217,7 @@ class ParkourEnv:
             self.player.y,
             self.player.z - half,
             self.player.x + half,
-            self.player.y + PLAYER_HEIGHT,
+            self.player.y + self.player.height,
             self.player.z + half,
         )
 
@@ -206,19 +240,27 @@ class ParkourEnv:
         return False
 
     def _would_sneak_off_edge(self) -> bool:
+        return not self._has_support(self.player)
+
+    def _has_support(self, player: PlayerState) -> bool:
+        old_player = self.player if hasattr(self, "player") else None
+        self.player = player
         min_x, min_y, min_z, max_x, _, max_z = self._player_aabb()
         support_y = math.floor(min_y - 0.05)
-        inset = 0.05
+        epsilon = 1e-9
         support_points = [
-            (min_x + inset, min_z + inset),
-            (min_x + inset, max_z - inset),
-            (max_x - inset, min_z + inset),
-            (max_x - inset, max_z - inset),
+            (min_x, min_z),
+            (min_x, max_z - epsilon),
+            (max_x - epsilon, min_z),
+            (max_x - epsilon, max_z - epsilon),
         ]
-        return not all(
+        supported = any(
             (math.floor(x), support_y, math.floor(z)) in self.map.blocks
             for x, z in support_points
         )
+        if old_player is not None:
+            self.player = old_player
+        return supported
 
     def _in_goal(self) -> bool:
         gx0, gy0, gz0 = self.map.goal.min
