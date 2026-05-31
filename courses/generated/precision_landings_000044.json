@@ -1,0 +1,233 @@
+{
+  "schema_version": "parkourbot.map.v1",
+  "name": "precision_landings_44",
+  "family": "precision_landings",
+  "seed": 44,
+  "difficulty": 2,
+  "block_unit": 1.0,
+  "spawn": {
+    "pos": [
+      0.5,
+      1.0,
+      0.5
+    ],
+    "yaw": -75.96375653207353,
+    "pitch": 0.0
+  },
+  "goal": {
+    "type": "aabb",
+    "min": [
+      16,
+      1,
+      0
+    ],
+    "max": [
+      17,
+      2,
+      1
+    ]
+  },
+  "blocks": [
+    {
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        0,
+        0,
+        1
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        0,
+        0,
+        2
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        1,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        1,
+        0,
+        1
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        1,
+        0,
+        2
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        2,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        2,
+        0,
+        1
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        2,
+        0,
+        2
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        4,
+        0,
+        1
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        4,
+        0,
+        2
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        5,
+        0,
+        1
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        5,
+        0,
+        2
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        8,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        9,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        10,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        12,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        14,
+        0,
+        -1
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        16,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    }
+  ],
+  "metadata": {
+    "positions": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        4,
+        0,
+        1
+      ],
+      [
+        8,
+        0,
+        0
+      ],
+      [
+        10,
+        0,
+        0
+      ],
+      [
+        12,
+        0,
+        0
+      ],
+      [
+        14,
+        0,
+        -1
+      ],
+      [
+        16,
+        0,
+        0
+      ]
+    ],
+    "segment_labels": [
+      "spawn_pad",
+      "precision_landing",
+      "precision_landing",
+      "precision_landing",
+      "precision_landing",
+      "precision_landing",
+      "precision_landing"
+    ],
+    "normal_blocks_only": true
+  }
+}

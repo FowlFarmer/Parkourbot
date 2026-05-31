@@ -7,11 +7,12 @@ Parkourbot is a pixels-first Minecraft parkour research project. The goal is to 
 The intended path is:
 
 1. Build a minimal Minecraft-like simulator with accurate player movement, block collisions, camera controls, and simple rendering.
-2. Generate procedural parkour courses and privileged expert rollouts.
-3. Train a pixel policy by imitation learning.
-4. Fine-tune with RL in the simulator.
-5. Increase visual diversity through domain randomization.
-6. Transfer into real Minecraft with real-client data and final fine-tuning.
+2. Build a human-play viewer and record human demonstrations.
+3. Train a privileged state-based RL teacher in the simulator.
+4. Distill the privileged teacher into a pixel-only vision-action student.
+5. Fine-tune the student with DAgger-style correction and/or RL.
+6. Increase visual diversity through domain randomization.
+7. Transfer into real Minecraft with real-client data and final fine-tuning.
 
 Pixels are a hard requirement for the deployed policy. Privileged state is allowed for expert generation, training diagnostics, curriculum control, critics, and teacher policies.
 
@@ -118,33 +119,50 @@ Continuous camera deltas can be added later after discrete control is stable.
 
 ## Training Pipeline
 
-### Phase 1: Privileged Expert
+### Phase 1: Human Demonstrations
 
-Build an expert that sees simulator state, not pixels. Reasonable expert approaches:
-
-- Hand-coded controller for simple jumps.
-- Search or trajectory optimization over input sequences.
-- A* or beam search over short-horizon action sequences.
-- MPC-style receding horizon planner.
-- Privileged RL teacher.
-
-The expert should produce clean trajectories with enough diversity, not just perfect centerline solutions.
-
-Record:
+Build the human-play viewer and recorder first. The user should be able to play procedural parkour maps with local keyboard, mouse, and screen while the system records:
 
 - RGB observation.
-- Previous action if used by the learner.
-- Expert action.
-- Privileged state.
+- Human action through the shared action abstraction.
+- Privileged simulator state for analysis.
 - Course seed and generator parameters.
 - Success/failure label.
 - Timing metadata.
 
-### Phase 2: Imitation Learning
+Use this data to validate simulator controls, rendering, action recording, dataset format, and human-play ergonomics. Do not train an early pixel behavior-cloning policy from human demos as a required stage; the first learned policy in the main pipeline is the privileged state RL teacher.
 
-Train the first pixel policy with behavior cloning.
+### Phase 2: Privileged State RL Teacher
 
-Recommended first architecture:
+Train a teacher policy that sees simulator state, not pixels. The teacher may observe:
+
+- Player position.
+- Velocity.
+- Yaw and pitch.
+- On-ground flag.
+- Local block layout.
+- Target platform information.
+- Course progress.
+
+The teacher should use the same shared action abstraction as human play and pixel student inference.
+
+PPO is the first reasonable baseline for this state-based teacher. Scripted controllers, search, A*, beam search, or MPC-style planners remain useful optional tools for diagnostics, curriculum bootstrapping, and comparison, but the current primary research path is a trained privileged RL teacher.
+
+### Phase 3: Pixel Student Distillation
+
+Roll out the privileged teacher on procedural courses and record teacher demonstrations as pixel-student data:
+
+- RGB observation.
+- Previous action if used by the learner.
+- Teacher action.
+- Privileged state for analysis only.
+- Course seed and generator parameters.
+- Success/failure label.
+- Timing metadata.
+
+Train the pixel student to imitate teacher actions from RGB history. The student must not consume privileged state.
+
+Recommended first student architecture:
 
 - Input: `84x84` or `128x128` RGB.
 - Vision encoder: small CNN or ResNet-style CNN.
@@ -160,9 +178,9 @@ Train with:
 - Dataset splits by course seed, not by frame.
 - Metrics by skill type, not just average loss.
 
-### Phase 3: RL Fine-Tuning
+### Phase 4: DAgger And Pixel RL Fine-Tuning
 
-After imitation learning works, fine-tune in sim with RL.
+After distillation works, collect student failures and ask the privileged teacher for corrective actions. Fine-tune in sim with RL only after the student has stable closed-loop behavior.
 
 Reasonable baselines:
 
@@ -180,7 +198,7 @@ Use shaped rewards carefully:
 
 Success rate on held-out procedural courses is more important than training reward.
 
-### Phase 4: Visual Domain Randomization
+### Phase 5: Visual Domain Randomization
 
 Once the policy solves red-wool/simple-render courses, randomize visuals:
 
@@ -198,7 +216,7 @@ Once the policy solves red-wool/simple-render courses, randomize visuals:
 
 Make visual randomization gradual. Do not bury a weak motor policy under texture chaos too early.
 
-### Phase 5: Real Minecraft Transfer
+### Phase 6: Real Minecraft Transfer
 
 Final transfer should include real Minecraft frames.
 
@@ -273,6 +291,7 @@ Keep boundaries clean:
 - `control`: adapters from human input, policy output, experts, replay, and real Minecraft control into the shared action abstraction.
 - `viewer`: human-play interface for screen, keyboard, mouse, and simulator debug overlays.
 - `courses`: procedural generation and curriculum definitions.
+- `generation`: code that emits compiled map JSON files from seeds, families, and generator configs.
 - `experts`: privileged planners/controllers.
 - `datasets`: rollout storage and loading.
 - `policies`: model architectures.
@@ -288,6 +307,7 @@ Each architecture folder has a `README.md` explaining what that component does a
 - [control/README.md](/Users/theodore/Desktop/Repositories/Parkourbot/control/README.md)
 - [viewer/README.md](/Users/theodore/Desktop/Repositories/Parkourbot/viewer/README.md)
 - [courses/README.md](/Users/theodore/Desktop/Repositories/Parkourbot/courses/README.md)
+- [generation/README.md](/Users/theodore/Desktop/Repositories/Parkourbot/generation/README.md)
 - [experts/README.md](/Users/theodore/Desktop/Repositories/Parkourbot/experts/README.md)
 - [datasets/README.md](/Users/theodore/Desktop/Repositories/Parkourbot/datasets/README.md)
 - [policies/README.md](/Users/theodore/Desktop/Repositories/Parkourbot/policies/README.md)
@@ -364,9 +384,9 @@ The first useful milestone is a deterministic prototype that can:
 1. Generate a simple red-block gap-jump course.
 2. Simulate Minecraft-like player movement at 20 Hz.
 3. Render first-person RGB frames.
-4. Run a privileged scripted expert.
-5. Record expert trajectories.
-6. Train a tiny CNN-GRU behavior cloning policy.
-7. Evaluate held-out course seeds.
+4. Let the user play with keyboard, mouse, and screen.
+5. Record human trajectories through the shared action abstraction.
+6. Replay recorded trajectories deterministically for debugging.
+7. Validate that recorded RGB, actions, privileged state, course seeds, and timing metadata align.
 
-Everything else should support that milestone unless the project direction changes.
+The next milestone is a privileged state-based RL teacher and teacher-to-pixel-student distillation. Everything else should support these milestones unless the project direction changes.

@@ -1,0 +1,142 @@
+{
+  "schema_version": "parkourbot.map.v1",
+  "name": "straight_gaps_42",
+  "family": "straight_gaps",
+  "seed": 42,
+  "difficulty": 2,
+  "block_unit": 1.0,
+  "spawn": {
+    "pos": [
+      0.5,
+      1.0,
+      0.5
+    ],
+    "yaw": -90.0,
+    "pitch": 0.0
+  },
+  "goal": {
+    "type": "aabb",
+    "min": [
+      15,
+      1,
+      0
+    ],
+    "max": [
+      16,
+      2,
+      1
+    ]
+  },
+  "blocks": [
+    {
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        2,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        4,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        8,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        11,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        13,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    },
+    {
+      "pos": [
+        15,
+        0,
+        0
+      ],
+      "type": "red_wool"
+    }
+  ],
+  "metadata": {
+    "positions": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        0
+      ],
+      [
+        4,
+        0,
+        0
+      ],
+      [
+        8,
+        0,
+        0
+      ],
+      [
+        11,
+        0,
+        0
+      ],
+      [
+        13,
+        0,
+        0
+      ],
+      [
+        15,
+        0,
+        0
+      ]
+    ],
+    "platform_size": [
+      1,
+      1,
+      1
+    ],
+    "segment_labels": [
+      "spawn",
+      "straight_gap",
+      "straight_gap",
+      "straight_gap",
+      "straight_gap",
+      "straight_gap",
+      "straight_gap"
+    ],
+    "normal_blocks_only": true
+  }
+}

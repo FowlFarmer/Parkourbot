@@ -54,16 +54,18 @@ The custom simulator is not intended to become a full Minecraft clone. It should
 The intended training process is:
 
 1. Build a lightweight Minecraft-like simulator with accurate player movement and block collisions.
-2. Start with abstract visuals: red blocks, clear skybox, simple lighting, no clutter.
-3. Create procedural parkour courses with a curriculum from easy jumps to complex multi-step courses.
-4. Build privileged experts that can solve courses using simulator state.
-5. Record expert trajectories as pixel observations paired with actions.
-6. Train a vision-action policy with imitation learning.
-7. Fine-tune the policy with reinforcement learning in the simulator.
+2. Build a human-play viewer so the simulator can be tested with local mouse, keyboard, and screen.
+3. Record human demonstrations on procedural maps to validate controls, rendering, dataset capture, replay, and human-play ergonomics.
+4. Train a privileged state-based RL teacher that sees simulator state, not pixels.
+5. Roll out the privileged teacher on many procedural courses and record RGB observations paired with teacher actions.
+6. Distill the privileged teacher into a vision-action student that only sees pixels.
+7. Use DAgger-style correction and/or RL fine-tuning to improve the pixel student.
 8. Add visual domain randomization.
 9. Collect real Minecraft data and fine-tune for transfer.
 
 The final policy sees pixels. The teacher/expert may see privileged state.
+
+This project direction is: human demonstrations first for grounded infrastructure and natural behavior, privileged state RL second as the first learned policy, and pixel student distillation third for the final vision-action policy.
 
 ## Proposed Simulator Architecture
 
@@ -247,6 +249,7 @@ Current component folders:
 - `control`: adapters from keyboard/mouse, policies, experts, replays, and real Minecraft control into the shared action abstraction.
 - `viewer`: human-play interface around the core simulator.
 - `courses`: procedural parkour generation, curriculum, course metadata, and layout validation.
+- `generation`: procedural map generation code that emits compiled JSON maps from seeds and generator configs.
 - `experts`: privileged controllers and planners for demonstration generation.
 - `datasets`: rollout recording, loading, metadata, splits, and replay support.
 - `policies`: vision-action model definitions and policy wrappers.
@@ -255,6 +258,8 @@ Current component folders:
 - `minecraft`: real-client integration, real-frame capture, physics traces, and transfer evaluation.
 
 Reason for this choice: the project has several modes that must share the same simulator behavior, including human play, model training, expert generation, replay, and real Minecraft transfer. Separate folders make it harder for these responsibilities to collapse into one monolithic loop or duplicate physics/control semantics.
+
+Map generation should use a two-level representation. The generator can reason in relative parkour segments such as gaps, diagonal jumps, head-hitters, and simple neos. The compiled JSON consumed by the simulator should use absolute integer block coordinates. This keeps the simulator simple while keeping course authoring and procedural generation ergonomic.
 
 ## Observation Design
 
@@ -324,53 +329,110 @@ Why CNN plus GRU:
 - Recurrent policies are a standard response to partial observability.
 - Separate action heads make debugging easier.
 
-## Expert Generation
+## Human Demonstrations And Privileged Teacher
 
 The project should not begin with pure RL from pixels. That is likely too sample-inefficient.
 
-Instead, use a privileged expert that sees simulator state and generates many demonstrations.
+The chosen pipeline is:
 
-Possible expert methods:
+```text
+human demonstrations
+-> privileged state-based RL teacher
+-> teacher rollout dataset with RGB + teacher actions
+-> distilled vision-action student
+```
+
+Human demonstrations come first because they validate the simulator, viewer, input handling, recorder, replay path, dataset format, and human-play ergonomics. They also provide natural movement, hesitation, correction, and camera behavior that may be hard to script.
+
+The privileged teacher comes second because human data is expensive and limited. A state-based RL teacher can train across many procedural courses while seeing clean simulator information such as position, velocity, yaw/pitch, grounded state, block layout, and target information. This makes learning far easier than pixel RL while still producing actions that can be distilled into a pixel-only student.
+
+The privileged teacher is a trained model, unlike scripted or search-based experts. It is allowed to see privileged state during teacher training and teacher rollout. The final student is not allowed to see privileged state.
+
+Other possible expert methods remain useful as optional tools:
 
 - Scripted controller for simple gap jumps.
 - Short-horizon action search.
 - Beam search over discrete inputs.
 - A* over coarse movement states.
 - MPC-style controller.
-- Privileged RL teacher.
 
-The expert should generate varied trajectories, including non-centered starts and recovery behavior. Perfect centerline-only demonstrations may produce a brittle policy.
+These may be added later for diagnostics, curriculum bootstrapping, or teacher comparison. The main research path is currently human demos followed by privileged state RL teacher and pixel student distillation.
+
+The teacher should generate varied trajectories, including non-centered starts and recovery behavior. Perfect centerline-only demonstrations may produce a brittle student.
 
 ## Training Strategy
 
-### Imitation Learning First
+### Human Demonstration Capture First
 
-Start with behavior cloning:
+Start with human demonstration capture, not a human-demo pixel policy.
 
-- Train on expert RGB-action pairs.
-- Split data by course seed.
-- Measure loss per action head.
-- Evaluate closed-loop success, not just supervised loss.
+Record:
 
-Closed-loop evaluation matters because small action errors can compound quickly in parkour.
+- RGB frames.
+- Human actions through the shared action abstraction.
+- Privileged state for analysis.
+- Course seed and generator parameters.
+- Success/failure metadata.
+- Timing metadata.
+
+Then verify:
+
+- Recorded trajectories replay deterministically.
+- RGB frames line up with actions.
+- Human actions use the same semantics as future teacher and student policies.
+- Course seeds regenerate the same layouts.
+
+We intentionally do not require training a pixel behavior-cloning policy directly from human demonstrations before the teacher. Human demos are infrastructure validation, qualitative reference behavior, and possible later comparison data. The first learned policy in the main research path is the privileged state RL teacher.
+
+### Privileged State RL Teacher
+
+After the human-demo pipeline works, train a state-based RL teacher.
+
+Teacher observation may include:
+
+- Player position.
+- Velocity.
+- Yaw and pitch.
+- On-ground flag.
+- Local block layout.
+- Target platform information.
+- Course progress.
+
+Teacher actions should use the same shared action abstraction as human play and student inference.
+
+PPO is a reasonable first RL baseline for the privileged teacher. The teacher can be smaller than the pixel student because its observation is structured and low-dimensional.
+
+### Teacher-To-Student Distillation
+
+After the teacher solves procedural courses, roll it out while recording:
+
+- RGB observations.
+- Teacher actions.
+- Privileged state for analysis.
+- Course seed and generator parameters.
+- Success/failure metadata.
+
+Train the pixel student to imitate teacher actions from RGB history. The student should not receive privileged state.
+
+The student architecture should initially be CNN plus GRU with separate action heads.
 
 ### DAgger-Style Correction
 
-If behavior cloning fails from compounding errors, use dataset aggregation:
+If the pixel student fails from compounding errors, use dataset aggregation:
 
 1. Run the learned policy.
 2. Detect states where it drifts or fails.
-3. Ask expert for corrective actions.
+3. Ask the privileged teacher for corrective actions.
 4. Add those states to the dataset.
 5. Retrain.
 
 This is likely important because parkour has narrow success regions.
 
-### RL Fine-Tuning
+### Pixel RL Fine-Tuning
 
-After imitation works, fine-tune with RL.
+After distillation works, fine-tune the pixel student with RL if needed.
 
-PPO is a reasonable first RL baseline for discrete/hybrid actions. Recurrent PPO may be needed because the policy has memory.
+Recurrent PPO may be needed because the policy has memory.
 
 Rewards should include:
 
@@ -476,12 +538,11 @@ The first meaningful milestone is:
 4. First-person RGB renderer.
 5. Shared action abstraction.
 6. Human playable viewer.
-7. Privileged scripted expert.
-8. Expert trajectory recorder.
-9. Tiny CNN-GRU behavior cloning policy.
-10. Held-out seed evaluation.
+7. Human demonstration recorder.
+8. Deterministic replay of human demonstrations.
+9. Validation that RGB, actions, privileged state, course seeds, and timing metadata align.
 
-This milestone proves the full loop: playable sim, expert data, pixel learning, and evaluation.
+This milestone proves the first infrastructure loop: playable sim, human data, replay, and dataset integrity. The next milestone is a privileged state-based RL teacher and teacher-to-pixel-student distillation.
 
 ## Current Architecture Decision History
 
@@ -497,9 +558,9 @@ We chose a custom simulator because real Minecraft is too slow and awkward for e
 
 We decided that movement physics fidelity is more important than early visual fidelity. Minecraft parkour is highly sensitive to tick timing, acceleration, jump physics, collision, and friction. Visuals can begin abstract and become more realistic through domain randomization.
 
-### Decision: Use Privileged Expert Demonstrations Before Pixel RL
+### Decision: Use Human Demos Before Privileged Teacher Before Pixel Student
 
-We chose imitation learning from privileged experts before pure RL because pixel RL is sample-inefficient and hard to debug. Expert rollouts can provide dense, clean supervision and establish a strong starting policy.
+We initially framed the plan as privileged expert demonstrations before pixel RL because pixel RL is sample-inefficient and hard to debug. We then considered training a small pixel behavior-cloning policy from human demos before the teacher as a pipeline smoke test. We pivoted away from making that a required stage because it distracts from the main research path and may spend effort on a knowingly weak baseline. The current staged pipeline is: record human demonstrations first for simulator, input, replay, and dataset validation; train a privileged state-based RL teacher second as the first learned policy; then distill that teacher into a pixel-only student. Human demos validate the simulator and provide natural behavior. The privileged teacher provides scalable competence. The distilled student preserves the final pixels-only research goal.
 
 ### Decision: Use A Shared Action Abstraction
 
@@ -512,6 +573,10 @@ We decided to build a local interactive viewer for mouse, keyboard, and screen t
 ### Decision: Add Architecture Folders With Local README Files
 
 We added component folders with README files before implementation because the project has multiple systems that need clear boundaries from the beginning. The simulator, control adapters, viewer, courses, experts, datasets, policies, training, evaluation, and real Minecraft integration each have different responsibilities. The README files explain what each component does and why it exists so future changes can stay aligned with the research architecture.
+
+### Decision: Generate Maps As Compiled JSON From Seeded Generators
+
+We decided that the simulator should consume compiled JSON maps with absolute integer block coordinates. Generation code can use higher-level relative parkour segments because that is easier for humans and curricula, but the simulator should receive a simple block grid, spawn, goal, and metadata. This lets generated maps, hand-authored maps, and future editor-created maps all enter the simulator through the same format.
 
 ### Decision: Start With CNN-GRU Instead Of A Large Vision Model
 
