@@ -10,3 +10,11 @@ Why this exists:
 - Training needs fast deterministic rollouts.
 - Debugging requires one source of truth for player motion and collisions.
 - The simulator must expose privileged state for experts while keeping deployed policy observations pixel-only.
+
+Current first slice:
+
+- Loads compiled map JSON files from `courses/generated`.
+- Simulates a continuous player against integer-grid full blocks.
+- Runs movement at 20 Hz.
+- Exposes a small `ParkourEnv.reset()` / `ParkourEnv.step(action)` API.
+- Uses approximate Minecraft-like movement constants that should be validated and tightened later.

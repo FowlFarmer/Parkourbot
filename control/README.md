@@ -2,6 +2,8 @@
 
 The `control` component converts different input sources into the shared internal action representation used by the simulator.
 
+Current shared action type: `control.actions.Action`.
+
 Expected adapters include:
 
 - Keyboard and mouse input for the local playable viewer.

@@ -578,6 +578,14 @@ We added component folders with README files before implementation because the p
 
 We decided that the simulator should consume compiled JSON maps with absolute integer block coordinates. Generation code can use higher-level relative parkour segments because that is easier for humans and curricula, but the simulator should receive a simple block grid, spawn, goal, and metadata. This lets generated maps, hand-authored maps, and future editor-created maps all enter the simulator through the same format.
 
+### Decision: Start The Human-Side Interface With Pygame
+
+We added `pygame` as the first viewer dependency and built a local launch script around it. This gives the project an immediate mouse, keyboard, and screen loop while keeping the simulator itself separate from the viewer. The current renderer is a simple software-projected first-person block view, not a final renderer. The purpose of this stage is to validate the shared action abstraction, map loading, 20 Hz stepping, collision loop, and human playtesting workflow before investing in a more sophisticated renderer.
+
+### Decision: Store Block Textures Under Assets
+
+We moved the initial wool texture to `assets/textures/wool.png` and wired it into the pygame viewer. The first renderer tints the wool luminance texture by block color and projects it onto faces. This keeps early visuals closer to Minecraft while still using a simple software renderer.
+
 ### Decision: Start With CNN-GRU Instead Of A Large Vision Model
 
 We chose a small CNN plus GRU as the first architecture because early visuals are simple, memory is necessary for velocity and timing, and the baseline should be fast to train and easy to debug. Larger models can be introduced later if the simple baseline fails for architectural reasons.

@@ -317,6 +317,12 @@ Each architecture folder has a `README.md` explaining what that component does a
 
 When changing a component's purpose, boundaries, or responsibilities, update its README in the same change.
 
+The current human-side viewer uses `pygame` and launches from the repo root with:
+
+```bash
+.venv/bin/python scripts/play_sim.py --map courses/generated/straight_gaps_000042.json
+```
+
 Every major behavior should be seedable and reproducible. Config files should fully describe an experiment, including simulator version, course generator, policy architecture, dataset, randomization settings, and training hyperparameters.
 
 ## Research Documentation
